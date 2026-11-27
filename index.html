@@ -345,9 +345,9 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
         <span class="thumb" id="thumb"><svg class="i"><use href="#i-photo"/></svg></span>
         <span>
           <strong id="dropTitle">Choose a photo</strong>
-          <small id="dropSub">From your gallery or camera. JPG or PNG.</small>
+          <small id="dropSub">Any photo from your gallery or camera, iPhone photos included.</small>
         </span>
-        <input type="file" id="photo" accept="image/*" aria-label="Choose a photo">
+        <input type="file" id="photo" accept="image/*,.heic,.heif" aria-label="Choose a photo">
       </label>
       <div class="controls" id="adjust">
         <div class="slider">
@@ -773,39 +773,81 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
   }
 
   // ---- Photo ----
-  function loadFile(file) {
-    if (!file) return;
-    if (!file.type.startsWith('image/') || /heic|heif/i.test(file.type)) {
-      setStatus('That file can\u2019t be opened here. Use a JPG or PNG photo.', true);
-      return;
-    }
-    const url = URL.createObjectURL(file);
+  // Most photos open directly. iPhone photos (HEIC/HEIF) only open natively in Safari,
+  // so elsewhere they are converted to JPEG in the browser first (converter loads only when needed).
+  const isHeic = f => /image\/hei[cf]/i.test(f.type) || /\.hei[cf]$/i.test(f.name || '');
+  let heicLib = null;
+  function loadHeicLib() {
+    if (window.heic2any) return Promise.resolve(window.heic2any);
+    if (!heicLib) heicLib = new Promise((res, rej) => {
+      const sc = document.createElement('script');
+      sc.src = 'assets/heic2any.min.js';
+      sc.onload = () => window.heic2any ? res(window.heic2any) : rej(new Error('missing'));
+      sc.onerror = rej;
+      document.head.appendChild(sc);
+    });
+    return heicLib;
+  }
+  const openImage = blob => new Promise((res, rej) => {
+    const url = URL.createObjectURL(blob);
     const img = new Image();
-    img.onload = () => {
-      state.img = img; state.offX = 0; state.offY = 0; state.zoom = 1; state.bright = 1;
-      syncSliders();
-      els.thumb.style.backgroundImage = `url("${url}")`;
-      els.drop.classList.add('has-photo');
-      els.dropTitle.textContent = 'Change photo';
-      els.dropSub.textContent = 'Tap to pick a different one.';
-      els.adjust.classList.add('on');
-      canvas.classList.add('can-drag');
-      els.dragHint.classList.add('show');
-      setTimeout(() => els.dragHint.classList.remove('show'), 3200);
-      markDone(); schedule();
-    };
-    img.onerror = () => setStatus('That photo couldn\u2019t be read. Try another JPG or PNG.', true);
+    img.onload = () => res({ img, url });
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('decode')); };
     img.src = url;
+  });
+  async function loadFile(file) {
+    if (!file) return;
+    const looksLikeImage = file.type.startsWith('image/') || isHeic(file) || !file.type;
+    if (!looksLikeImage) { setStatus('That file isn\u2019t a photo. Pick a picture from your gallery.', true); return; }
+    let opened;
+    try {
+      opened = await openImage(file);
+    } catch (_) {
+      if (!isHeic(file)) { setStatus('That photo couldn\u2019t be opened. Try another one, or take a screenshot of it and upload that.', true); return; }
+      try {
+        setStatus('Converting your iPhone photo\u2026');
+        els.dropTitle.textContent = 'Converting photo\u2026';
+        const conv = await loadHeicLib();
+        let out = await conv({ blob: file, toType: 'image/jpeg', quality: 0.92 });
+        if (Array.isArray(out)) out = out[0];
+        opened = await openImage(out);
+      } catch (err) {
+        els.dropTitle.textContent = state.img ? 'Change photo' : 'Choose a photo';
+        setStatus('That iPhone photo couldn\u2019t be converted. Try another one, or take a screenshot of it and upload that.', true);
+        return;
+      }
+    }
+    const { img, url } = opened;
+    state.img = img; state.offX = 0; state.offY = 0; state.zoom = 1; state.bright = 1;
+    syncSliders();
+    els.thumb.style.backgroundImage = `url("${url}")`;
+    els.drop.classList.add('has-photo');
+    els.dropTitle.textContent = 'Change photo';
+    els.dropSub.textContent = 'Tap to pick a different one.';
+    els.adjust.classList.add('on');
+    canvas.classList.add('can-drag');
+    els.dragHint.classList.add('show');
+    setTimeout(() => els.dragHint.classList.remove('show'), 3200);
+    markDone(); schedule();
   }
   els.photo.addEventListener('change', e => { loadFile(e.target.files[0]); e.target.value = ''; });
   ['dragenter', 'dragover'].forEach(t => els.drop.addEventListener(t, e => { e.preventDefault(); els.drop.classList.add('over'); }));
   ['dragleave', 'drop'].forEach(t => els.drop.addEventListener(t, () => els.drop.classList.remove('over')));
   els.drop.addEventListener('drop', e => { e.preventDefault(); loadFile(e.dataTransfer.files[0]); });
 
-  els.zoom.addEventListener('input', () => { state.zoom = els.zoom.value / 100; syncSliders(); schedule(); });
+  els.zoom.addEventListener('input', () => { state.zoom = els.zoom.value / 100; clampOffsets(); syncSliders(); schedule(); });
   els.bright.addEventListener('input', () => { state.bright = els.bright.value / 100; syncSliders(); schedule(); });
   els.resetPos.addEventListener('click', () => { state.offX = state.offY = 0; state.zoom = 1; syncSliders(); schedule(); });
 
+  // Keep the photo covering the whole frame opening, so no gap shows at any zoom
+  function clampOffsets() {
+    if (!state.img) return;
+    const iw = state.img.width, ih = state.img.height;
+    const s = Math.max((SLOT.w + 40) / iw, (SLOT.h + 40) / ih) * state.zoom;
+    const mx = Math.max(0, (iw * s - SLOT.w) / 2), my = Math.max(0, (ih * s - SLOT.h) / 2);
+    state.offX = Math.min(mx, Math.max(-mx, state.offX));
+    state.offY = Math.min(my, Math.max(-my, state.offY));
+  }
   // ---- Drag to move, pinch or scroll-wheel to zoom ----
   const pointers = new Map();
   let gesture = null;
@@ -840,6 +882,7 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
       state.offX = gesture.ox + dx * c - dy * s;
       state.offY = gesture.oy + dx * s + dy * c;
     }
+    clampOffsets();
     schedule();
   });
   const endPointer = e => {
@@ -852,7 +895,7 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
     if (!state.img) return;
     e.preventDefault();
     state.zoom = clampZoom(state.zoom - Math.sign(e.deltaY) * 0.06);
-    syncSliders(); schedule();
+    clampOffsets(); syncSliders(); schedule();
   }, { passive: false });
 
   // ---- Name + title chips ----
