@@ -1,0 +1,17 @@
+{
+  "name": "CASOR Birthday Flyer",
+  "short_name": "CASOR Flyer",
+  "description": "Make a CASOR UNIZIK Chapter birthday flyer in seconds.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#eef5fc",
+  "theme_color": "#eef5fc",
+  "icons": [
+    { "src": "/assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/assets/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
